@@ -23,8 +23,7 @@ public class Main {
         TicketService service = new TicketService(tickets, users, comments);
         ArticleService articleService = new ArticleService(new JdbcArticleRepository(), tickets, users);
 
-        System.out.println("=== HELP DESK / DEBUG LAB ===");
-        System.out.println("Учебный проект. Некоторые сценарии работают неверно — это часть задания.\n");
+        System.out.println("=== HELP DESK / DEBUG LAB ===\n");
 
         try (Scanner scanner = new Scanner(System.in)) {
             boolean running = true;
