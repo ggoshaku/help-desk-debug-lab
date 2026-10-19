@@ -2,19 +2,25 @@ package edu.helpdesk;
 
 import edu.helpdesk.config.Database;
 import edu.helpdesk.exception.DataAccessException;
+import edu.helpdesk.model.KnowledgeBaseArticle;
+import edu.helpdesk.model.Ticket;
+import edu.helpdesk.model.TicketPriority;
 import edu.helpdesk.model.TicketStatus;
 import edu.helpdesk.repository.CommentRepository;
 import edu.helpdesk.repository.TicketRepository;
 import edu.helpdesk.repository.UserRepository;
+import edu.helpdesk.repository.jdbc.JdbcArticleRepository;
 import edu.helpdesk.repository.jdbc.JdbcCommentRepository;
 import edu.helpdesk.repository.jdbc.JdbcTicketRepository;
 import edu.helpdesk.repository.jdbc.JdbcUserRepository;
+import edu.helpdesk.service.ArticleService;
 import edu.helpdesk.service.TicketService;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.List;
 
 public class Diagnostics {
     private int passed;
@@ -39,6 +45,11 @@ public class Diagnostics {
         check("Статус и история изменяются атомарно", this::statusChangeIsAtomic);
         check("Email пользователя уникален на уровне БД", this::emailIsUnique);
         check("БД запрещает неизвестный приоритет", this::priorityIsConstrained);
+
+        check("База знаний: пустой заголовок/текст и автор-клиент отклоняются", this::articleValidation);
+        check("База знаний: поиск по фрагменту заголовка без учёта регистра", this::articleSearch);
+        check("База знаний: к заявке подбираются статьи её категории", this::articlesForTicket);
+        check("База знаний: создание, изменение и удаление статьи", this::articleCrud);
 
         System.out.println("\nИтог: PASS=" + passed + ", FAIL=" + failed);
         System.out.println("Перед повторным запуском диагностики данные автоматически восстанавливаются для каждого теста.");
@@ -158,9 +169,65 @@ public class Diagnostics {
         require(rejected, "БД приняла priority='SUPER'");
     }
 
+    private ArticleService articleService() {
+        return new ArticleService(new JdbcArticleRepository(), new JdbcTicketRepository(), new JdbcUserRepository());
+    }
+
+    private void articleValidation() throws Exception {
+        reset();
+        ArticleService articles = articleService();
+        requireRejected(() -> articles.create("   ", "Текст", 1, 2), "Статья с пустым заголовком была создана");
+        requireRejected(() -> articles.create("Заголовок", " ", 1, 2), "Статья с пустым текстом была создана");
+        requireRejected(() -> articles.create("Заголовок", "Текст", 1, 1), "Клиент смог создать статью");
+        boolean rejectedByDb = false;
+        try (Connection c = Database.getConnection(); PreparedStatement ps = c.prepareStatement("INSERT INTO knowledge_articles(title, content, category_id, author_id) VALUES (' ', 'Текст', 1, 2)")) {
+            ps.executeUpdate();
+        } catch (Exception e) {
+            rejectedByDb = true;
+        }
+        require(rejectedByDb, "БД приняла статью с пустым заголовком");
+    }
+
+    private void articleSearch() throws Exception {
+        reset();
+        var ids = articleService().search("ПРИНТЕР").stream().map(KnowledgeBaseArticle::getId).toList();
+        require(ids.equals(List.of(2L)), "Найдены статьи: " + ids + ", ожидалась [2]");
+    }
+
+    private void articlesForTicket() throws Exception {
+        reset();
+        ArticleService articles = articleService();
+        var ids = articles.forTicket(1).stream().map(KnowledgeBaseArticle::getId).toList();
+        require(ids.equals(List.of(1L, 4L)), "Статьи для заявки #1 (Сеть): " + ids + ", ожидались [1, 4]");
+        Ticket withoutCategory = service().createTicket("Без категории", "Проверка", TicketPriority.LOW, 1, null);
+        require(articles.forTicket(withoutCategory.getId()).isEmpty(), "Для заявки без категории найдены статьи");
+    }
+
+    private void articleCrud() throws Exception {
+        reset();
+        ArticleService articles = articleService();
+        KnowledgeBaseArticle created = articles.create("Сброс пароля", "Обратитесь к администратору домена.", 3, 4);
+        KnowledgeBaseArticle updated = articles.update(created.getId(), "Сброс пароля домена", "Используйте портал самообслуживания.", 3);
+        require(updated.getTitle().equals("Сброс пароля домена"), "Заголовок не изменился: " + updated.getTitle());
+        require(updated.getUpdatedAt().isAfter(created.getUpdatedAt()), "updated_at не изменился");
+        articles.delete(created.getId());
+        require(new JdbcArticleRepository().findById(created.getId()).isEmpty(), "Статья не удалена");
+        require(articles.findAll().size() == 4, "После удаления статей: " + articles.findAll().size());
+    }
+
+    private void requireRejected(Runnable action, String message) {
+        boolean rejected = false;
+        try {
+            action.run();
+        } catch (IllegalArgumentException e) {
+            rejected = true;
+        }
+        require(rejected, message);
+    }
+
     private void reset() throws Exception {
         try (Connection c = Database.getConnection(); Statement st = c.createStatement()) {
-            st.execute("TRUNCATE ticket_status_history, ticket_comments, tickets, users, categories, departments RESTART IDENTITY CASCADE");
+            st.execute("TRUNCATE knowledge_articles, ticket_status_history, ticket_comments, tickets, users, categories, departments RESTART IDENTITY CASCADE");
             st.execute("INSERT INTO departments(name) VALUES ('Техническая поддержка'), ('Бухгалтерия')");
             st.execute("INSERT INTO categories(name) VALUES ('Сеть'), ('Оборудование'), ('Программное обеспечение')");
             st.execute("""
@@ -191,6 +258,13 @@ public class Diagnostics {
                     (3, NULL, 'NEW', 1),
                     (3, 'NEW', 'IN_PROGRESS', 3),
                     (3, 'IN_PROGRESS', 'RESOLVED', 3)
+                    """);
+            st.execute("""
+                    INSERT INTO knowledge_articles(title, content, category_id, author_id) VALUES
+                    ('Нет интернета при подключённом Wi-Fi', 'Выполните ipconfig /release и ipconfig /renew, затем проверьте DNS-серверы.', 1, 2),
+                    ('Принтер не принимает задания', 'Очистите очередь печати и перезапустите службу диспетчера печати.', 2, 3),
+                    ('CRM закрывается после обновления', 'Удалите каталог кэша клиента CRM и переустановите повреждённый модуль.', 3, 3),
+                    ('Настройка VPN-подключения', 'Импортируйте профиль VPN из личного кабинета и войдите с корпоративной учётной записью.', 1, 2)
                     """);
         }
     }

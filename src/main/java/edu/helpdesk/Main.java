@@ -6,9 +6,11 @@ import edu.helpdesk.model.TicketStatus;
 import edu.helpdesk.repository.CommentRepository;
 import edu.helpdesk.repository.TicketRepository;
 import edu.helpdesk.repository.UserRepository;
+import edu.helpdesk.repository.jdbc.JdbcArticleRepository;
 import edu.helpdesk.repository.jdbc.JdbcCommentRepository;
 import edu.helpdesk.repository.jdbc.JdbcTicketRepository;
 import edu.helpdesk.repository.jdbc.JdbcUserRepository;
+import edu.helpdesk.service.ArticleService;
 import edu.helpdesk.service.TicketService;
 
 import java.util.Scanner;
@@ -19,6 +21,7 @@ public class Main {
         UserRepository users = new JdbcUserRepository();
         CommentRepository comments = new JdbcCommentRepository();
         TicketService service = new TicketService(tickets, users, comments);
+        ArticleService articleService = new ArticleService(new JdbcArticleRepository(), tickets, users);
 
         System.out.println("=== HELP DESK / DEBUG LAB ===");
         System.out.println("Учебный проект. Некоторые сценарии работают неверно — это часть задания.\n");
@@ -34,7 +37,10 @@ public class Main {
                         case "1" -> service.findAll().forEach(System.out::println);
                         case "2" -> {
                             System.out.print("ID заявки: ");
-                            System.out.println(service.find(Long.parseLong(scanner.nextLine())));
+                            long ticketId = Long.parseLong(scanner.nextLine());
+                            System.out.println(service.find(ticketId));
+                            System.out.println("Статьи по теме:");
+                            articleService.forTicket(ticketId).forEach(System.out::println);
                         }
                         case "3" -> {
                             System.out.print("Статус (NEW/IN_PROGRESS/RESOLVED/CLOSED): ");
@@ -89,6 +95,42 @@ public class Main {
                             Long categoryId = categoryRaw.isBlank() ? null : Long.parseLong(categoryRaw);
                             System.out.println(service.createTicket(title, description, priority, authorId, categoryId));
                         }
+                        case "10" -> articleService.findAll().forEach(System.out::println);
+                        case "11" -> {
+                            System.out.print("ID статьи: ");
+                            System.out.println(articleService.find(Long.parseLong(scanner.nextLine())));
+                        }
+                        case "12" -> {
+                            System.out.print("Фрагмент заголовка: ");
+                            articleService.search(scanner.nextLine()).forEach(System.out::println);
+                        }
+                        case "13" -> {
+                            System.out.print("Заголовок: ");
+                            String title = scanner.nextLine();
+                            System.out.print("Текст: ");
+                            String content = scanner.nextLine();
+                            System.out.print("ID категории: ");
+                            long categoryId = Long.parseLong(scanner.nextLine());
+                            System.out.print("ID автора: ");
+                            long authorId = Long.parseLong(scanner.nextLine());
+                            System.out.println(articleService.create(title, content, categoryId, authorId));
+                        }
+                        case "14" -> {
+                            System.out.print("ID статьи: ");
+                            long articleId = Long.parseLong(scanner.nextLine());
+                            System.out.print("Заголовок: ");
+                            String title = scanner.nextLine();
+                            System.out.print("Текст: ");
+                            String content = scanner.nextLine();
+                            System.out.print("ID категории: ");
+                            long categoryId = Long.parseLong(scanner.nextLine());
+                            System.out.println(articleService.update(articleId, title, content, categoryId));
+                        }
+                        case "15" -> {
+                            System.out.print("ID статьи: ");
+                            articleService.delete(Long.parseLong(scanner.nextLine()));
+                            System.out.println("Статья удалена.");
+                        }
                         case "0" -> running = false;
                         default -> System.out.println("Неизвестная команда.");
                     }
@@ -114,6 +156,12 @@ public class Main {
                 7 — комментарии заявки
                 8 — изменить статус
                 9 — создать заявку
+                10 — статьи базы знаний
+                11 — статья по ID
+                12 — поиск статей
+                13 — создать статью
+                14 — изменить статью
+                15 — удалить статью
                 0 — выход
                 """);
     }
