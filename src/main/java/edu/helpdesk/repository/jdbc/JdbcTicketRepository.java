@@ -93,26 +93,30 @@ public class JdbcTicketRepository implements TicketRepository {
                 VALUES (?, ?, ?, ?)
                 """;
 
-        try (Connection connection = Database.getConnection();
-             PreparedStatement ps = connection.prepareStatement(update)) {
-            ps.setString(1, newStatus.name());
-            ps.setLong(2, ticketId);
-            if (ps.executeUpdate() != 1) {
-                throw new SQLException("Заявка не найдена: " + ticketId);
+        try (Connection connection = Database.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                try (PreparedStatement ps = connection.prepareStatement(update)) {
+                    ps.setString(1, newStatus.name());
+                    ps.setLong(2, ticketId);
+                    if (ps.executeUpdate() != 1) {
+                        throw new SQLException("Заявка не найдена: " + ticketId);
+                    }
+                }
+                try (PreparedStatement ps = connection.prepareStatement(history)) {
+                    ps.setLong(1, ticketId);
+                    ps.setString(2, oldStatus.name());
+                    ps.setString(3, newStatus.name());
+                    ps.setLong(4, changedBy);
+                    ps.executeUpdate();
+                }
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                connection.rollback();
+                throw e;
             }
         } catch (SQLException e) {
-            throw new DataAccessException("Не удалось изменить статус", e);
-        }
-
-        try (Connection connection = Database.getConnection();
-             PreparedStatement ps = connection.prepareStatement(history)) {
-            ps.setLong(1, ticketId);
-            ps.setString(2, oldStatus.name());
-            ps.setString(3, newStatus.name());
-            ps.setLong(4, changedBy);
-            ps.executeUpdate();
-        } catch (SQLException e) {
-            throw new DataAccessException("Не удалось записать историю статуса", e);
+            throw new DataAccessException("Не удалось изменить статус заявки " + ticketId, e);
         }
     }
 
