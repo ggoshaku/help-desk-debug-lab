@@ -39,9 +39,6 @@ public class Ticket {
     }
 
     public boolean canTransitionTo(TicketStatus next) {
-        if (status == next) {
-            return true;
-        }
         return switch (status) {
             case NEW -> next == TicketStatus.IN_PROGRESS;
             case IN_PROGRESS -> Set.of(TicketStatus.RESOLVED, TicketStatus.NEW).contains(next);
